@@ -1,11 +1,26 @@
-const CACHE='mmr913-v1';
-const ASSETS=['./','./index.html','./manifest.json','./icon.png'];
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('mmr')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+const CACHE='mmr914-v1';
+const root=new URL('./',self.registration.scope);
+const shell=new URL('__offline_shell__',root).href;
+const assets=['manifest.json','icon.png'].map(a=>new URL(a,root).href);
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const r=await fetch(root.href,{cache:'reload'});
+ if(!r.ok||!r.headers.get('content-type')?.includes('text/html'))throw Error('App shell unavailable');
+ const html=await r.text();
+ if(!html.includes('V9.1.4'))throw Error('App version not ready');
+ const c=await caches.open(CACHE);
+ await c.put(shell,new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}}));
+ await c.addAll(assets);
+ await self.skipWaiting();
+})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+ for(const k of await caches.keys())if(k.startsWith('mmr')&&k!==CACHE)await caches.delete(k);
+ await self.clients.claim();
+})()));
 self.addEventListener('fetch',e=>{
- const u=new URL(e.request.url); if(e.request.method!=='GET'||u.origin!==self.location.origin)return;
- const root=new URL('./',self.registration.scope); const index=new URL('index.html',root);
- if(e.request.mode==='navigate'&&(u.pathname===root.pathname||u.pathname===index.pathname)){
- e.respondWith(caches.open(CACHE).then(async c=>await c.match(index.href)||fetch(e.request)));return;}
- if(ASSETS.some(a=>new URL(a,root).href===u.href))e.respondWith(caches.open(CACHE).then(async c=>await c.match(e.request)||fetch(e.request)));
+ const u=new URL(e.request.url);
+ if(e.request.method!=='GET'||u.origin!==root.origin)return;
+ if(e.request.mode==='navigate'&&(u.pathname===root.pathname||u.pathname===new URL('index.html',root).pathname)){
+ e.respondWith((async()=>{const c=await caches.open(CACHE);const r=await c.match(shell);return r?new Response(await r.text(),{headers:{'Content-Type':'text/html; charset=utf-8'}}):fetch(e.request);})());return;
+ }
+ if(assets.includes(u.href))e.respondWith((async()=>await (await caches.open(CACHE)).match(u.href)||fetch(e.request))());
 });
